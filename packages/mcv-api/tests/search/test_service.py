@@ -11,9 +11,10 @@ from mcv_api.core.resource import AddressableResource
 from mcv_api.resources.announcements.models import Announcement
 from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.materials.models import Material
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from mcv_api.resources.meetings.models import OnlineMeeting
 from mcv_api.resources.playlists.models import Playlist, PlaylistCollection, PlaylistVideo
-from mcv_api.search.documents import searchable_document
+from mcv_api.search.documents import searchable_document, searchable_values, snapshot_for_resource
 from mcv_api.search.models import SearchCandidate, SearchDocument
 from mcv_api.search.protocols import SearchRepository
 
@@ -337,3 +338,66 @@ def test_search_requires_a_local_store() -> None:
 def test_search_rejects_blank_queries() -> None:
     with pytest.raises(ValidationError):
         SearchClient(cast(SearchRepository, object())).search("   ")
+
+
+def test_search_supports_media_gallery_entries_and_entry_id_lookup(
+    search_cache: MemorySearchRepository,
+) -> None:
+    entry = MediaEntry(
+        cv_cid=86428,
+        entry_id="1_ppeevgcy",
+        title="Week 3 Docker Lecture",
+        description="See https://kaf.mycourseville.com/media/t/1_ppeevgcy/412622982 for slides.",
+        tags="docker,containers",
+        categories="2110575",
+        owner="instructor@example.com",
+        creator_id="inst1",
+        duration="01:12:00",
+        media_type="Video",
+        entry_url="https://kaf.mycourseville.com/media/t/1_ppeevgcy/412622982",
+        thumbnail_url="https://cfvod.kaltura.com/p/2910381/sp/291038100/thumbnail/entry_id/1_ppeevgcy",
+        cdn_url="https://cdnapisec.kaltura.com",
+    )
+    gallery = MediaGalleryCollection(
+        cv_cid=86428,
+        title="2110575 Media Gallery",
+        channel_url="https://kaf.mycourseville.com/channel/myCourseVille-2110575-2026-1/412622982",
+        entries=[entry],
+    )
+    yielded = list(searchable_values(gallery))
+    assert len(yielded) == 2
+    for resource in yielded:
+        search_cache.add(resource)
+
+    client = SearchClient(search_cache)
+    by_entry_id = client.search("1_ppeevgcy")
+    by_entry_id_exact = client.search("1_ppeevgcy", exact=True)
+    by_ref = client.search("mcv:media:86428:1_ppeevgcy")
+    by_text = client.search(
+        "docker",
+        resource_types=[ResourceType.MEDIA, ResourceType.MEDIA_GALLERY],
+    )
+
+    assert [str(r.ref) for r in by_entry_id] == ["mcv:media:86428:1_ppeevgcy"]
+    assert by_entry_id[0].score == 10000.0
+    assert [str(r.ref) for r in by_entry_id_exact] == ["mcv:media:86428:1_ppeevgcy"]
+    assert [str(r.ref) for r in by_ref] == ["mcv:media:86428:1_ppeevgcy"]
+    assert {r.resource_type for r in by_text} == {
+        ResourceType.MEDIA,
+        ResourceType.MEDIA_GALLERY,
+    }
+
+    doc = searchable_document(entry)
+    snap = snapshot_for_resource(entry)
+    gallery_snap = snapshot_for_resource(gallery)
+    assert doc is not None
+    assert "kaf.mycourseville.com" not in doc.content
+    assert snap is not None
+    assert "entry_url" not in snap
+    assert "thumbnail_url" not in snap
+    assert "cdn_url" not in snap
+    assert "ks" not in snap
+    assert "kaf.mycourseville.com" not in str(snap)
+    assert gallery_snap is not None
+    assert "channel_url" not in gallery_snap
+    assert "kaf.mycourseville.com" not in str(gallery_snap)

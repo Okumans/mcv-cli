@@ -17,6 +17,7 @@ from .resources.assignments.client import AssignmentsClient
 from .resources.courses.client import CourseClient
 from .resources.groups.client import GroupsClient
 from .resources.materials.client import MaterialsClient
+from .resources.media_gallery.client import MediaGalleryClient
 from .resources.meetings.client import MeetingsClient
 from .resources.playlists.client import PlaylistClient
 from .resources.portfolio.client import PortfolioClient
@@ -106,6 +107,12 @@ class MCVAPI:
             self._http_client,
             cache_sink=cache_sink,
         )
+        self.media_gallery = MediaGalleryClient(
+            self._transport,
+            self._http_client,
+            download_client=self._download_client,
+            cache_sink=cache_sink,
+        )
         self.web_resources = WebResourcesClient(
             self._transport,
             self._http_client,
@@ -130,9 +137,25 @@ class MCVAPI:
         ref = ResourceRef.parse(reference) if isinstance(reference, str) else reference
         if ref.resource_type is ResourceType.PLAYLIST:
             return await self.playlists.list(ref.cv_cid)
+        if ref.resource_type is ResourceType.MEDIA_GALLERY:
+            return await self.media_gallery.list(ref.cv_cid)
         if ref.item_id is None:
             raise InvalidReferenceError(
                 f"{ref.resource_type.value} references require an item id.",
+                reference=str(ref),
+                operation="get",
+            )
+        if ref.resource_type is ResourceType.MEDIA:
+            if not isinstance(ref.item_id, str):
+                raise InvalidReferenceError(
+                    "media references require a string entry id.",
+                    reference=str(ref),
+                    operation="get",
+                )
+            return await self.media_gallery.get(ref.cv_cid, ref.item_id)
+        if not isinstance(ref.item_id, int):
+            raise InvalidReferenceError(
+                f"{ref.resource_type.value} references require an integer item id.",
                 reference=str(ref),
                 operation="get",
             )

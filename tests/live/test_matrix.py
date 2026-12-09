@@ -437,8 +437,8 @@ def _run_optional_downloads(adapter: LiveAdapter, config: FixtureConfig) -> None
         if reference is None:
             raise AssertionError("download was enabled without a material ref")
         parsed = ResourceRef.parse(reference)
-        if parsed.item_id is None:
-            raise AssertionError("download material ref has no item id")
+        if not isinstance(parsed.item_id, int):
+            raise AssertionError("download material ref has no integer item id")
         holder, output = _temporary_output(".download")
         try:
             adapter.download(fixture, parsed.item_id, output, config.semester)

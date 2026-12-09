@@ -7,6 +7,7 @@ from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
 from mcv_api.resources.groups.models import StudentGroup
 from mcv_api.resources.materials.models import Material, MaterialFolder
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from mcv_api.resources.meetings.models import MeetingCollection, OnlineMeeting
 from mcv_api.resources.playlists.models import PlaylistCollection
 from mcv_api.resources.schedule.models import ScheduleCollection
@@ -182,3 +183,59 @@ def test_cache_clear_requires_an_explicit_namespace() -> None:
     result = runner.invoke(app, ["--quiet", "cache", "clear"])
 
     assert result.exit_code == 2
+
+
+def test_cache_refresh_indexes_media_gallery_and_handles_unavailable(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from mcv_cli.runtime.cache import CacheStore
+
+    class FakeMediaGallery:
+        async def list(self, cv_cid: int):
+            return MediaGalleryCollection(
+                cv_cid=cv_cid,
+                entries=[
+                    MediaEntry(
+                        cv_cid=cv_cid,
+                        entry_id="1_ppeevgcy",
+                        title="Lecture Video",
+                    )
+                ],
+            )
+
+    class FakeAPIWithMedia(FakeAPI):
+        media_gallery = FakeMediaGallery()
+
+    cache = CacheStore(profile_name="default", provider="chula", root=tmp_path)
+    monkeypatch.setattr(
+        "mcv_cli.cli.commands.cache.make_api", lambda **_kwargs: FakeAPIWithMedia()
+    )
+    monkeypatch.setattr("mcv_cli.cli.commands.cache.active_cache", lambda: cache)
+
+    result = runner.invoke(app, ["--quiet", "cache", "refresh", "2110575"])
+    assert result.exit_code == 0, result.output
+    refs = {item["value"] for item in cache.candidates("refs", cv_cid=86428)}
+    assert "mcv:media-gallery:86428" in refs
+    assert "mcv:media:86428:1_ppeevgcy" in refs
+    counts = cache.status()["completion"]["counts"]
+    assert counts["media_entries"] == 1
+    assert counts["media_gallery_collections"] == 1
+
+    class UnavailableMediaGallery:
+        async def list(self, cv_cid: int):
+            raise UpstreamError(
+                f"Media Gallery unavailable for course {cv_cid}: disabled",
+                resource="media_gallery",
+                operation="launch",
+            )
+
+    class FakeAPIUnavailableMedia(FakeAPI):
+        media_gallery = UnavailableMediaGallery()
+
+    monkeypatch.setattr(
+        "mcv_cli.cli.commands.cache.make_api", lambda **_kwargs: FakeAPIUnavailableMedia()
+    )
+    unavailable_res = runner.invoke(app, ["--quiet", "cache", "refresh", "2110575"])
+    assert unavailable_res.exit_code == 0, unavailable_res.output
+    assert cache.collection_available("media_gallery", 86428) is False

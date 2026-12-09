@@ -26,8 +26,12 @@ Use the narrowest operation that satisfies the request:
 - A known canonical ref or MyCourseVille URL: `mcv get REF`
 - Browse a course resource: `mcv courses COURSE RESOURCE list`
 - Inspect a known resource: `mcv courses COURSE RESOURCE show ID`
-- Save material locally: `mcv courses COURSE materials download ...` or
-  `mcv courses COURSE materials archive ...`
+- Save material or media locally: `mcv courses COURSE materials download ...`,
+  `mcv courses COURSE materials archive ...`, or
+  `mcv courses COURSE media-gallery download ...`
+- Fetch media captions or comments:
+  `mcv courses COURSE media-gallery transcript ID` or
+  `mcv courses COURSE media-gallery comments ID`
 
 Prefer `--json` or `--jsonl` when reasoning over results or composing a
 pipeline.
@@ -85,13 +89,18 @@ mcv courses 2110575 schedule list
 mcv courses 2110575 about
 mcv courses 2110575 groups list
 mcv courses 2110575 playlists
+mcv courses 2110575 media-gallery list
+mcv courses 2110575 media show 1_ppeevgcy
+mcv courses 2110575 media transcript 1_ppeevgcy --format srt
+mcv courses 2110575 media comments 1_ppeevgcy
 mcv courses 2110575 search "docker"
 ```
 
-Course resources are `materials`, `assignments`, `announcements`, and
-`meetings`; supported course pages also include `schedule`, `about`, `groups`,
-`portfolio`, `playlists`, and `web-resources`. Most resources use `list` and
-`show`. Course-scoped search is a direct `search` action.
+Course resources are `materials`, `assignments`, `announcements`, `meetings`,
+and `media-gallery` (with short alias `media`); supported course pages also
+include `schedule`, `about`, `groups`, `portfolio`, `playlists`, and
+`web-resources`. Most resources use `list` and `show`. Course-scoped search is
+a direct `search` action.
 
 For current-course aggregates, use:
 
@@ -136,15 +145,19 @@ Refs have this form:
 mcv:<resource-type>:<cv_cid>:<resource-id>
 ```
 
-The addressable item types are `material`, `assignment`, `announcement`, and
-`meeting`. Course-level playlists use `mcv:playlist:<cv_cid>` without an item
-id. Resolve one or more mixed refs with `mcv get`; supported official
+The addressable item types are `material`, `assignment`, `announcement`,
+`meeting`, and `media` (using a Kaltura entry id, e.g.
+`mcv:media:86428:1_ppeevgcy`). Course-level playlists and media galleries use
+`mcv:playlist:<cv_cid>` and `mcv:media-gallery:<cv_cid>` without an item id.
+Resolve one or more mixed refs with `mcv get`; supported official
 MyCourseVille URLs are accepted and normalized to the same typed refs:
 
 ```bash
 mcv get mcv:assignment:86428:2160997
-mcv get mcv:assignment:86428:2160997 mcv:material:86428:2160993
+mcv get mcv:assignment:86428:2160997 mcv:material:86428:2160993 mcv:media:86428:1_ppeevgcy
+mcv get mcv:media-gallery:86428
 mcv get "https://www.mycourseville.com/?q=courseville/worksheet/78748/1889560"
+mcv get "https://www.mycourseville.com/?q=courseville/course/86428/media_gallery"
 ```
 
 For shell composition, keep one ref per line:
@@ -221,9 +234,11 @@ Meeting and schedule lists are collection objects rather than bare arrays:
 ```
 
 Schedule collections use `events` instead of `meetings`; playlists use a
-course-level `playlists` array and `mcv:playlist:<cv_cid>` ref. `available:
-false` means the optional collection was not present, while an available
-collection with an empty array is a valid empty result.
+course-level `playlists` array and `mcv:playlist:<cv_cid>` ref. Media gallery
+collections use an `entries` array and `mcv:media-gallery:<cv_cid>` ref, while
+individual media entries use `entry_id` and `mcv:media:<cv_cid>:<entry_id>`
+refs. `available: false` means the optional collection was not present, while an
+available collection with an empty array is a valid empty result.
 
 `mcv --json search "docker"` returns an array of compact summaries with a
 resource `ref`, title, matched `snippet`, and relevance `score`.
@@ -296,11 +311,16 @@ for agent workflows.
 
 ## Local files
 
-Material files and folders can be saved locally:
+Material files, folders, media entries, thumbnails, attachments, and transcripts
+can be saved locally:
 
 ```bash
 mcv courses 2110575 materials download 2160993 --output ./lecture.pdf
 mcv courses 2110575 materials archive "IoT Hardware" --output ./iot.zip
+mcv courses 2110575 media-gallery download 1_ppeevgcy --output ./lecture.mp4
+mcv courses 2110575 media-gallery download 1_ppeevgcy --thumbnail --width 640 --output ./thumb.jpg
+mcv courses 2110575 media-gallery download 1_ppeevgcy --attachment 0_att123 --output ./chat.txt
+mcv courses 2110575 media-gallery transcript 1_ppeevgcy --format srt --output ./captions.srt
 ```
 
 These operations write only to the requested local path. Existing files are

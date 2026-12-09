@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import cast
 
 import typer
-from mcv_api.core.errors import MCVError, NotFoundError
+from mcv_api.core.errors import MCVError, NotFoundError, UpstreamError
 from mcv_api.core.refs import ResourceType
+from mcv_api.core.resource import AddressableResource
 from mcv_api.core.types import JsonValue
 from mcv_api.resources.courses.models import Course
+from mcv_api.resources.media_gallery.models import MediaGalleryCollection
 
 from ...runtime.cache_access import active_cache
 from ...runtime.completion import complete_courses
@@ -187,6 +189,24 @@ async def _refresh_cache(
                 announcements = await api.announcements.list(course.cv_cid, detail=True)
                 meetings = await api.meetings.list(course.cv_cid, detail=True)
                 playlists = await api.playlists.list(course.cv_cid)
+                media_gallery_client = getattr(api, "media_gallery", None)
+                media_gallery: MediaGalleryCollection | None
+                if media_gallery_client is not None:
+                    try:
+                        media_gallery = await media_gallery_client.list(course.cv_cid)
+                    except NotFoundError:
+                        media_gallery = MediaGalleryCollection(
+                            cv_cid=course.cv_cid, available=False
+                        )
+                    except UpstreamError as error:
+                        if "Media Gallery unavailable" in error.message:
+                            media_gallery = MediaGalleryCollection(
+                                cv_cid=course.cv_cid, available=False
+                            )
+                        else:
+                            raise
+                else:
+                    media_gallery = None
                 if search_only:
                     schedule = None
                     groups = []
@@ -212,25 +232,40 @@ async def _refresh_cache(
                     if schedule is not None:
                         cache.record_collection_status(schedule)
                     cache.record_collection_status(playlists)
+                    if media_gallery is not None:
+                        cache.replace_resources(
+                            ResourceType.MEDIA,
+                            course.cv_cid,
+                            media_gallery.entries,
+                        )
+                        cache.record_collection_status(media_gallery)
                     cache.upsert_groupings(groups, cv_cid=course.cv_cid)
+
+                search_resources: dict[ResourceType, Sequence[AddressableResource]] = {
+                    ResourceType.MATERIAL: materials,
+                    ResourceType.ASSIGNMENT: assignments,
+                    ResourceType.ANNOUNCEMENT: announcements,
+                    ResourceType.MEETING: meetings.meetings,
+                    ResourceType.PLAYLIST: [playlists],
+                }
+                search_availability: dict[ResourceType, bool] = {
+                    ResourceType.MATERIAL: True,
+                    ResourceType.ASSIGNMENT: True,
+                    ResourceType.ANNOUNCEMENT: True,
+                    ResourceType.MEETING: meetings.available,
+                    ResourceType.PLAYLIST: playlists.available,
+                }
+                if media_gallery is not None:
+                    search_resources[ResourceType.MEDIA_GALLERY] = [media_gallery]
+                    search_resources[ResourceType.MEDIA] = media_gallery.entries
+                    search_availability[ResourceType.MEDIA_GALLERY] = media_gallery.available
+                    search_availability[ResourceType.MEDIA] = media_gallery.available
 
                 cache.replace_search_scope(
                     course.cv_cid,
                     course_no=course.course_no,
-                    resources={
-                        ResourceType.MATERIAL: materials,
-                        ResourceType.ASSIGNMENT: assignments,
-                        ResourceType.ANNOUNCEMENT: announcements,
-                        ResourceType.MEETING: meetings.meetings,
-                        ResourceType.PLAYLIST: [playlists],
-                    },
-                    availability={
-                        ResourceType.MATERIAL: True,
-                        ResourceType.ASSIGNMENT: True,
-                        ResourceType.ANNOUNCEMENT: True,
-                        ResourceType.MEETING: meetings.available,
-                        ResourceType.PLAYLIST: playlists.available,
-                    },
+                    resources=search_resources,
+                    availability=search_availability,
                 )
                 refreshed.append(
                     {
@@ -242,6 +277,9 @@ async def _refresh_cache(
                         "meetings": len(meetings.meetings),
                         "schedule": len(schedule.events) if schedule is not None else 0,
                         "playlists": len(playlists.playlists),
+                        "media_gallery": (
+                            len(media_gallery.entries) if media_gallery is not None else 0
+                        ),
                         "groups": len(groups),
                     }
                 )

@@ -96,6 +96,30 @@ def test_root_completion_lists_commands_before_options() -> None:
             ["courses", "2110575", "materials", "list"], "-"
         )
     ]
+    assert "--no-enrich" in [
+        item.value
+        for item in complete_arguments(
+            ["courses", "2110575", "media-gallery", "list"], "--"
+        )
+    ]
+    assert "--streams" in [
+        item.value
+        for item in complete_arguments(
+            ["courses", "2110575", "media", "show"], "--"
+        )
+    ]
+    assert "--format" in [
+        item.value
+        for item in complete_arguments(
+            ["courses", "2110575", "media", "transcript"], "--"
+        )
+    ]
+    assert "--thumbnail" in [
+        item.value
+        for item in complete_arguments(
+            ["courses", "2110575", "media", "download"], "--"
+        )
+    ]
 
 
 def test_completion_client_preserves_all_shell_completion_protocols(tmp_path: Path) -> None:

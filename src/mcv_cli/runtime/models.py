@@ -39,9 +39,11 @@ class CacheCountsPayload(TypedDict):
     assignments: int
     announcements: int
     meetings: int
+    media_entries: int
     playlist_collections: int
     schedule_collections: int
     meeting_collections: int
+    media_gallery_collections: int
     groupings: int
     semesters: int
 
@@ -94,6 +96,7 @@ class CacheRefreshItemPayload(TypedDict):
     meetings: int
     schedule: int
     playlists: int
+    media_gallery: int
     groups: int
 
 

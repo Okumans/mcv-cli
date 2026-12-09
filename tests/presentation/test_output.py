@@ -23,6 +23,17 @@ from mcv_api.resources.materials.models import (
     Material,
     MaterialFolder,
 )
+from mcv_api.resources.media_gallery.models import (
+    MediaAttachment,
+    MediaCaptionTrack,
+    MediaComment,
+    MediaCommentsResult,
+    MediaEntry,
+    MediaFlavor,
+    MediaGalleryCollection,
+    MediaStreamInfo,
+    MediaTranscript,
+)
 from mcv_api.resources.meetings.models import MeetingCollection, MeetingRecording, OnlineMeeting
 from mcv_api.resources.playlists.models import (
     Playlist,
@@ -834,3 +845,117 @@ def test_optional_collection_unavailability_has_human_messages() -> None:
     assert "No playlist is available for this course." in rendered
     assert "No schedule is available for this course." in rendered
     assert "No meetings are available for this course." in rendered
+
+
+def test_media_gallery_renderers_and_machine_output() -> None:
+    entry = MediaEntry(
+        cv_cid=86428,
+        entry_id="1_ppeevgcy",
+        title="Lecture 1: Containers",
+        media_type="Video",
+        duration="12:34",
+        owner="Instructor",
+        plays=15,
+        views=20,
+        width=1280,
+        height=720,
+        tags="docker,linux",
+        has_captions=True,
+        caption_count=1,
+        comments_enabled=True,
+        comment_count=2,
+        flavors=[
+            MediaFlavor(
+                id="0_flav",
+                width=1280,
+                height=720,
+                bitrate_kbps=1500,
+                file_ext="mp4",
+                is_web=True,
+                status=2,
+            )
+        ],
+        captions=[
+            MediaCaptionTrack(
+                id="0_cap",
+                label="English",
+                language="English",
+                format_name="srt",
+                is_default=True,
+                status=2,
+            )
+        ],
+        attachments=[
+            MediaAttachment(id="0_att", filename="chat.txt", file_ext="txt", size_bytes=10)
+        ],
+        comments=[
+            MediaComment(
+                author="Alice",
+                created_text="1 day ago",
+                body="Great!",
+                replies=[MediaComment(author="Bob", body="Agreed")],
+            )
+        ],
+    )
+    collection = MediaGalleryCollection(cv_cid=86428, title="Gallery", entries=[entry])
+
+    data = to_jsonable(entry)
+    assert data["resource_type"] == "media"
+    assert data["ref"] == "mcv:media:86428:1_ppeevgcy"
+    col_data = to_jsonable(collection)
+    assert col_data["resource_type"] == "media-gallery"
+    assert col_data["ref"] == "mcv:media-gallery:86428"
+
+    console = Console(record=True, width=160)
+    emit([entry], json_mode=False, display_mode="expanded", console=console)
+    emit(entry, json_mode=False, display_mode="detail", console=console)
+    emit(MediaGalleryCollection(cv_cid=86428, available=False), json_mode=False, console=console)
+    emit(
+        MediaTranscript(
+            entry_id="1_ppeevgcy",
+            available=False,
+            format="txt",
+            attachments=[MediaAttachment(id="0_att", filename="chat.txt", file_ext="txt")],
+        ),
+        json_mode=False,
+        console=console,
+    )
+    emit(
+        MediaTranscript(entry_id="1_ppeevgcy", available=True, format="txt", content="Line 1"),
+        json_mode=False,
+        console=console,
+    )
+    emit(
+        MediaCommentsResult(entry_id="1_ppeevgcy", comments_enabled=False),
+        json_mode=False,
+        console=console,
+    )
+    emit(
+        MediaCommentsResult(entry_id="1_ppeevgcy", comments_enabled=True, comments=[]),
+        json_mode=False,
+        console=console,
+    )
+    emit(
+        MediaStreamInfo(
+            entry_id="1_ppeevgcy",
+            flavor=entry.flavors[0],
+            progressive_url="https://cdn.example/prog.mp4",
+            hls_url="https://cdn.example/index.m3u8",
+        ),
+        json_mode=False,
+        console=console,
+    )
+
+    rendered = console.export_text()
+    assert "mcv:media:86428:1_ppeevgcy" in rendered
+    assert "0_flav" in rendered
+    assert "0_cap" in rendered
+    assert "0_att" in rendered
+    assert "Alice (1 day ago): Great!" in rendered
+    assert "Bob: Agreed" in rendered
+    assert "No media gallery is available for this course." in rendered
+    assert "No captions/transcripts available for this media entry." in rendered
+    assert "Line 1" in rendered
+    assert "Comments are disabled for this media entry." in rendered
+    assert "No comments." in rendered
+    assert "https://cdn.example/prog.mp4" in rendered

@@ -13,6 +13,7 @@ _MCV_HOSTS = frozenset(
 _MCV_URL_PATTERNS = (
     (r"^courseville/worksheet/(?P<cv_cid>\d+)/(?P<item_id>\d+)/?$", "assignment"),
     (r"^courseville/course/(?P<cv_cid>\d+)/playlist/?$", "playlist"),
+    (r"^courseville/course/(?P<cv_cid>\d+)/media_gallery/?$", "media-gallery"),
     (
         r"^courseville/course/(?P<cv_cid>\d+)/"
         r"view_content_node_(?P<item_id>\d+)_material/?$",
@@ -71,5 +72,6 @@ def parse_mcv_url(raw: str):
 
     raise ValueError(
         f'Unsupported MyCourseVille URL "{raw}". Supported resource URLs '
-        "include assignment worksheets, course playlists, materials, announcements, and meetings."
+        "include assignment worksheets, course playlists, course media galleries, "
+        "materials, announcements, and meetings."
     )

@@ -61,7 +61,8 @@ management; the API never creates or manages a credential store itself.
 ## Resource clients
 
 The facade exposes clients for courses, materials, assignments, announcements,
-meetings, schedules, groups, portfolios, playlists, and web resources:
+meetings, schedules, groups, portfolios, playlists, media galleries
+(`media_gallery`), and web resources:
 
 ```python
 async def resource_example() -> None:
@@ -69,6 +70,9 @@ async def resource_example() -> None:
         course = await api.courses.resolve("2110575")
         assignments = await api.assignments.list(course.cv_cid)
         material = await api.materials.get(course.cv_cid, 2160993)
+        gallery = await api.media_gallery.list(course.cv_cid)
+        entry = await api.media_gallery.get(course.cv_cid, "1_ppeevgcy", include_comments=True)
+        transcript = await api.media_gallery.transcript(course.cv_cid, "1_ppeevgcy", format="srt")
 
 
 asyncio.run(resource_example())
@@ -109,7 +113,9 @@ Canonical references use:
 mcv:<resource-type>:<cv_cid>:<item_id>
 ```
 
-Playlist collections use `mcv:playlist:<cv_cid>`. Addressable domain models
+Playlist collections use `mcv:playlist:<cv_cid>`, Media Gallery collections use
+`mcv:media-gallery:<cv_cid>`, and Media Gallery entries use string Kaltura
+entry ids (`mcv:media:<cv_cid>:<entry_id>`). Addressable domain models
 expose typed `resource_type` and `ref` properties. Those properties are
 available to Python callers but are not duplicated as ordinary serialized model
 fields.

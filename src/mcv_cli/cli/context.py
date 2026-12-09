@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TypedDict, TypeVar, cast
 
@@ -263,6 +264,9 @@ async def course_id(api: MCVAPI, reference: str, *, semester: str | None = None)
     return (await api.courses.resolve(reference, semester=semester)).cv_cid
 
 
+_MEDIA_ENTRY_ID_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")
+
+
 def resource_item_id_for_course(
     value: str,
     *,
@@ -276,12 +280,35 @@ def resource_item_id_for_course(
         raise UnsupportedResourceError(reference.resource_type.value)
     if reference.cv_cid != cv_cid:
         raise ReferenceCourseMismatchError(value, cv_cid, reference.cv_cid)
-    if reference.item_id is None:
+    if not isinstance(reference.item_id, int):
         raise InvalidReferenceError(
-            f"{resource_type.value} references require an item id.",
+            f"{resource_type.value} references require an integer item id.",
             reference=value,
         )
     return reference.item_id
+
+
+def media_entry_id_for_course(value: str, *, cv_cid: int) -> str:
+    raw = value.strip()
+    if raw.startswith(("mcv:", "http://", "https://")):
+        reference = parse_resource_ref(raw)
+        if reference.resource_type is not ResourceType.MEDIA:
+            raise UnsupportedResourceError(reference.resource_type.value)
+        if reference.cv_cid != cv_cid:
+            raise ReferenceCourseMismatchError(value, cv_cid, reference.cv_cid)
+        if not isinstance(reference.item_id, str) or not reference.item_id:
+            raise InvalidReferenceError(
+                "media references require an entry id.",
+                reference=value,
+            )
+        return reference.item_id
+    if not raw or not _MEDIA_ENTRY_ID_RE.fullmatch(raw):
+        raise InvalidReferenceError(
+            f'Invalid media entry reference "{value}". Expected a Kaltura entry id '
+            f"or mcv:media:{cv_cid}:<entry_id>.",
+            reference=value,
+        )
+    return raw
 
 
 def resource_refs(
@@ -334,6 +361,7 @@ __all__ = [
     "jsonl_mode",
     "make_api",
     "make_manager",
+    "media_entry_id_for_course",
     "parse_resource_ref",
     "project_records",
     "progress_enabled",

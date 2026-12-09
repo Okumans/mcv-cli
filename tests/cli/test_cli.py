@@ -8,6 +8,18 @@ import pytest
 from mcv_api.aggregates.status import StatusSnapshot
 from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
+from mcv_api.resources.materials.models import DownloadResult
+from mcv_api.resources.media_gallery.models import (
+    MediaAttachment,
+    MediaCaptionTrack,
+    MediaComment,
+    MediaCommentsResult,
+    MediaEntry,
+    MediaFlavor,
+    MediaGalleryCollection,
+    MediaStreamInfo,
+    MediaTranscript,
+)
 from mcv_api.resources.playlists.models import Playlist, PlaylistCollection, PlaylistVideo
 from rich.console import Console
 from rich.table import Table
@@ -844,3 +856,410 @@ def test_jsonl_invalid_ref_can_use_the_versioned_envelope() -> None:
     assert result.exit_code == 7
     assert '"schema_version":1' in result.stdout
     assert '"error":{"code":"invalid_ref"' in result.stdout
+
+
+def test_media_gallery_help_routes_expose_public_commands() -> None:
+    for route in (
+        ["media-gallery"],
+        ["media"],
+        ["media-gallery", "list"],
+        ["media", "show"],
+        ["media", "transcript"],
+        ["media", "comments"],
+        ["media", "download"],
+        ["media", "search"],
+    ):
+        result = runner.invoke(app, ["courses", "2110575", *route, "--help"])
+        assert result.exit_code == 0, result.output
+        assert "media_gallery_" not in result.stdout
+
+
+def test_media_gallery_list_modes(monkeypatch) -> None:
+    calls: list[tuple[int, bool]] = []
+    entries = [
+        MediaEntry(
+            cv_cid=86428,
+            entry_id="1_ppeevgcy",
+            title="Lecture 1",
+            media_type="Video",
+            duration="12:34",
+            owner="Prof A",
+            plays=42,
+            has_captions=True,
+            caption_count=1,
+        )
+    ]
+
+    class FakeCourses:
+        async def resolve(self, _ref, *, semester=None):
+            del semester
+            return Course(cv_cid=86428, course_no="2110575", title="IoT")
+
+    class FakeMediaGallery:
+        async def list(self, cv_cid: int, *, enrich: bool = True) -> MediaGalleryCollection:
+            calls.append((cv_cid, enrich))
+            return MediaGalleryCollection(cv_cid=cv_cid, entries=entries)
+
+    class FakeAPI:
+        courses = FakeCourses()
+        media_gallery = FakeMediaGallery()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+    monkeypatch.setattr("mcv_cli.cli.commands.courses.make_api", lambda: FakeAPI())
+
+    default_res = runner.invoke(app, ["--quiet", "courses", "2110575", "media-gallery"])
+    default_flags_res = runner.invoke(
+        app, ["--quiet", "courses", "2110575", "media", "--ids", "--no-enrich"]
+    )
+    ids_res = runner.invoke(
+        app, ["--quiet", "courses", "2110575", "media", "list", "--ids", "--no-enrich"]
+    )
+    refs_res = runner.invoke(app, ["--quiet", "courses", "2110575", "media", "list", "-r"])
+    select_res = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "--json",
+            "courses",
+            "2110575",
+            "media-gallery",
+            "list",
+            "--select",
+            "entry_id,ref",
+        ],
+    )
+
+    assert default_res.exit_code == 0, default_res.output
+    assert "1_ppeevgcy" in default_res.stdout
+    assert "Lecture 1" in default_res.stdout
+    assert default_flags_res.exit_code == 0, default_flags_res.output
+    assert default_flags_res.stdout.strip() == "1_ppeevgcy"
+    assert ids_res.exit_code == 0, ids_res.output
+    assert ids_res.stdout.strip() == "1_ppeevgcy"
+    assert refs_res.exit_code == 0, refs_res.output
+    assert refs_res.stdout.strip() == "mcv:media:86428:1_ppeevgcy"
+    assert select_res.exit_code == 0, select_res.output
+    assert '"entry_id": "1_ppeevgcy"' in select_res.stdout
+    assert '"ref": "mcv:media:86428:1_ppeevgcy"' in select_res.stdout
+    assert calls == [(86428, True), (86428, False), (86428, False), (86428, True), (86428, True)]
+
+
+def test_media_gallery_show_streams_and_validation(monkeypatch) -> None:
+    get_calls: list[tuple[int, str, bool]] = []
+    stream_calls: list[tuple[int, str]] = []
+
+    class FakeCourses:
+        async def resolve(self, _ref, *, semester=None):
+            del semester
+            return Course(cv_cid=86428, course_no="2110575", title="IoT")
+
+    class FakeMediaGallery:
+        async def get(
+            self, cv_cid: int, entry_id: str, *, include_comments: bool = False
+        ) -> MediaEntry:
+            get_calls.append((cv_cid, entry_id, include_comments))
+            return MediaEntry(cv_cid=cv_cid, entry_id=entry_id, title=f"Entry {entry_id}")
+
+        async def stream_urls(self, cv_cid: int, entry_id: str) -> MediaStreamInfo:
+            stream_calls.append((cv_cid, entry_id))
+            return MediaStreamInfo(
+                entry_id=entry_id,
+                flavor=MediaFlavor(id="0_flav", width=1280, height=720, file_ext="mp4"),
+                progressive_url="https://cdn.example/video.mp4",
+            )
+
+    class FakeAPI:
+        courses = FakeCourses()
+        media_gallery = FakeMediaGallery()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+    monkeypatch.setattr("mcv_cli.cli.commands.courses.make_api", lambda: FakeAPI())
+
+    show_res = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "show",
+            "1_ppeevgcy",
+            "mcv:media:86428:1_second",
+        ],
+    )
+    no_comments_res = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "show", "--no-comments", "1_ppeevgcy"],
+    )
+    streams_res = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "show", "--streams", "1_ppeevgcy"],
+    )
+    wrong_course = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "show", "mcv:media:99999:1_ppeevgcy"],
+    )
+    wrong_type = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "show", "mcv:assignment:86428:123"],
+    )
+    bad_ref = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "show", "bad:id"],
+    )
+
+    assert show_res.exit_code == 0, show_res.output
+    assert "Entry 1_ppeevgcy" in show_res.stdout
+    assert "Entry 1_second" in show_res.stdout
+    assert no_comments_res.exit_code == 0, no_comments_res.output
+    assert streams_res.exit_code == 0, streams_res.output
+    assert "https://cdn.example/video.mp4" in streams_res.stdout
+    assert get_calls == [
+        (86428, "1_ppeevgcy", True),
+        (86428, "1_second", True),
+        (86428, "1_ppeevgcy", False),
+    ]
+    assert stream_calls == [(86428, "1_ppeevgcy")]
+    assert wrong_course.exit_code == 7
+    assert wrong_type.exit_code == 7
+    assert bad_ref.exit_code == 7
+
+
+def test_media_gallery_transcript_comments_and_download(monkeypatch, tmp_path) -> None:
+    class FakeCourses:
+        async def resolve(self, _ref, *, semester=None):
+            del semester
+            return Course(cv_cid=86428, course_no="2110575", title="IoT")
+
+    class FakeMediaGallery:
+        async def transcript(
+            self, cv_cid: int, entry_id: str, *, format: str = "txt", language: str | None = None
+        ):
+            del cv_cid, language
+            if entry_id == "1_nocap":
+                return None
+            return MediaTranscript(
+                entry_id=entry_id,
+                available=True,
+                format=format,  # type: ignore[arg-type]
+                track=MediaCaptionTrack(id="0_cap", label="English", language="English"),
+                content="Hello world",
+            )
+
+        async def attachments(self, cv_cid: int, entry_id: str):
+            del cv_cid, entry_id
+            return [
+                MediaAttachment(id="0_att1", filename="chat.txt", file_ext="txt", size_bytes=12)
+            ]
+
+        async def comments(self, cv_cid: int, entry_id: str) -> MediaCommentsResult:
+            del cv_cid
+            return MediaCommentsResult(
+                entry_id=entry_id,
+                comments_enabled=True,
+                comment_count=1,
+                comments=[MediaComment(author="Alice", body="Great lecture!")],
+            )
+
+        async def download(self, cv_cid: int, entry_id: str, output=None, **_kwargs):
+            del cv_cid, entry_id
+            return DownloadResult(path=str(output or "video.mp4"), bytes=100, sha256="abc")
+
+        async def download_thumbnail(self, cv_cid: int, entry_id: str, output=None, **_kwargs):
+            del cv_cid, entry_id
+            return DownloadResult(path=str(output or "thumb.jpg"), bytes=50, sha256="def")
+
+        async def download_attachment(
+            self, cv_cid: int, entry_id: str, attachment_id: str, output=None, **_kwargs
+        ):
+            del cv_cid, entry_id, attachment_id
+            return DownloadResult(path=str(output or "chat.txt"), bytes=12, sha256="ghi")
+
+    class FakeAPI:
+        courses = FakeCourses()
+        media_gallery = FakeMediaGallery()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+    monkeypatch.setattr("mcv_cli.cli.commands.courses.make_api", lambda: FakeAPI())
+
+    out_file = tmp_path / "captions.srt"
+    tx_write = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "transcript",
+            "1_ppeevgcy",
+            "--format",
+            "srt",
+            "--output",
+            str(out_file),
+        ],
+    )
+    assert tx_write.exit_code == 0, tx_write.output
+    assert out_file.read_text(encoding="utf-8") == "Hello world"
+
+    tx_no_overwrite = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "transcript",
+            "1_ppeevgcy",
+            "--output",
+            str(out_file),
+        ],
+    )
+    assert tx_no_overwrite.exit_code == 8
+
+    tx_missing = runner.invoke(
+        app, ["--quiet", "courses", "2110575", "media", "transcript", "1_nocap"]
+    )
+    assert tx_missing.exit_code == 0, tx_missing.output
+    assert "0_att1" in tx_missing.stdout
+
+    tx_bad_fmt = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "transcript", "1_ppeevgcy", "--format", "ass"],
+    )
+    assert tx_bad_fmt.exit_code == 2
+
+    comments_res = runner.invoke(
+        app, ["--quiet", "courses", "2110575", "media", "comments", "1_ppeevgcy"]
+    )
+    assert comments_res.exit_code == 0, comments_res.output
+    assert "Great lecture!" in comments_res.stdout
+
+    dl_video = runner.invoke(
+        app, ["--quiet", "courses", "2110575", "media", "download", "1_ppeevgcy"]
+    )
+    dl_thumb = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "download",
+            "1_ppeevgcy",
+            "--thumbnail",
+            "--width",
+            "640",
+        ],
+    )
+    dl_att = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "download",
+            "1_ppeevgcy",
+            "--attachment",
+            "0_att1",
+        ],
+    )
+    dl_conflict = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "download",
+            "1_ppeevgcy",
+            "--thumbnail",
+            "--attachment",
+            "0_att1",
+        ],
+    )
+    dl_width_no_thumb = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "download", "1_ppeevgcy", "--width", "640"],
+    )
+    dl_flavor_thumb = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "courses",
+            "2110575",
+            "media",
+            "download",
+            "1_ppeevgcy",
+            "--thumbnail",
+            "--flavor",
+            "720p",
+        ],
+    )
+
+    assert dl_video.exit_code == 0 and "video.mp4" in dl_video.stdout
+    assert dl_thumb.exit_code == 0 and "thumb.jpg" in dl_thumb.stdout
+    assert dl_att.exit_code == 0 and "chat.txt" in dl_att.stdout
+    assert dl_conflict.exit_code == 2
+    assert dl_width_no_thumb.exit_code == 2
+    assert dl_flavor_thumb.exit_code == 2
+
+
+def test_get_accepts_media_and_media_gallery_references_and_urls(monkeypatch) -> None:
+    received: list[tuple[str, int, int | str | None]] = []
+
+    class FakeAPI:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+        async def get(self, reference):
+            received.append((reference.resource_type.value, reference.cv_cid, reference.item_id))
+            if reference.resource_type.value == "media-gallery":
+                return MediaGalleryCollection(
+                    cv_cid=reference.cv_cid,
+                    entries=[
+                        MediaEntry(cv_cid=reference.cv_cid, entry_id="1_ppeevgcy", title="Intro")
+                    ],
+                )
+            return MediaEntry(
+                cv_cid=reference.cv_cid, entry_id=str(reference.item_id), title="Intro"
+            )
+
+    monkeypatch.setattr("mcv_cli.cli.commands.get.make_api", lambda: FakeAPI())
+
+    res = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "get",
+            "mcv:media:86428:1_ppeevgcy",
+            "mcv:media-gallery:86428",
+            "https://www.mycourseville.com/?q=courseville/course/86428/media_gallery",
+        ],
+    )
+
+    assert res.exit_code == 0, res.output
+    assert received == [
+        ("media", 86428, "1_ppeevgcy"),
+        ("media-gallery", 86428, None),
+        ("media-gallery", 86428, None),
+    ]
+    assert "Intro" in res.stdout

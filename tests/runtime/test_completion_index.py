@@ -4,6 +4,7 @@ from mcv_api.core.refs import ResourceType
 from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
 from mcv_api.resources.materials.models import Material, MaterialFolder
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from mcv_api.resources.playlists.models import PlaylistCollection
 
 from mcv_cli.runtime.cache import CacheStore
@@ -59,3 +60,34 @@ def test_lightweight_index_matches_current_completion_namespace(tmp_path) -> Non
     assert index.resolve_course_ids_for_completion("2110473", semesters=("2025/2",)) == (
         85386,
     )
+
+
+def test_lightweight_index_handles_media_gallery_and_string_entry_ids(tmp_path) -> None:
+    cache = CacheStore(profile_name="default", provider="chula", root=tmp_path)
+    cache.upsert_courses(
+        [
+            Course(
+                cv_cid=86428,
+                course_no="2110575",
+                title="Current course",
+                year="2026",
+                semester="1",
+            )
+        ]
+    )
+    cache.record_value(
+        MediaGalleryCollection(
+            cv_cid=86428,
+            entries=[
+                MediaEntry(cv_cid=86428, entry_id="1_ppeevgcy", title="Alpha"),
+                MediaEntry(cv_cid=86428, entry_id="99999", title="Numeric"),
+            ],
+        )
+    )
+
+    index = CompletionIndex(cache.path)
+    assert [item.value for item in index.candidates("refs", cv_cid=86428)] == [
+        "mcv:media:86428:1_ppeevgcy",
+        "mcv:media:86428:99999",
+        "mcv:media-gallery:86428",
+    ]
