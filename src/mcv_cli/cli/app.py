@@ -15,6 +15,16 @@ install_minimal_rich_help()
 
 _HELP_CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
+_MEDIA_GALLERY_ACTIONS = {
+    "": "media_gallery_list",
+    "list": "media_gallery_list",
+    "show": "media_gallery_show",
+    "transcript": "media_gallery_transcript",
+    "comments": "media_gallery_comments",
+    "download": "media_gallery_download",
+    "search": "media_gallery_search",
+}
+
 _COURSE_RESOURCE_ACTIONS = {
     "materials": {
         "list": "materials_list",
@@ -44,6 +54,8 @@ _COURSE_RESOURCE_ACTIONS = {
     "groups": {"list": "groups_list"},
     "portfolio": {"show": "portfolio_show", "": "portfolio_show"},
     "playlists": {"": "playlists_show", "search": "playlists_search"},
+    "media-gallery": _MEDIA_GALLERY_ACTIONS,
+    "media": _MEDIA_GALLERY_ACTIONS,
     "web-resources": {"list": "web_resources_list"},
     "search": {"": "search_course"},
 }
@@ -83,25 +95,33 @@ class CourseAwareGroup(TyperGroup):
         elif remaining[0] in _COURSE_RESOURCE_ACTIONS:
             resource, *resource_args = remaining
             action = resource_args[0] if resource_args else None
-            direct_search = resource == "search"
+            direct_default = resource == "search"
             if resource == "search":
                 target = _COURSE_RESOURCE_ACTIONS[resource][""]
                 action = None
             else:
                 target = _COURSE_RESOURCE_ACTIONS.get(resource, {}).get(action or "")
-            if target is None and resource in {"about", "portfolio", "playlists"} and action in {
-                "--help",
-                "-h",
-            }:
+            if (
+                target is None
+                and action is not None
+                and (
+                    (
+                        resource in {"about", "portfolio", "playlists", "media-gallery", "media"}
+                        and action in {"--help", "-h"}
+                    )
+                    or (resource in {"media-gallery", "media"} and action.startswith("-"))
+                )
+            ):
                 target = _COURSE_RESOURCE_ACTIONS[resource][""]
                 action = None
+                direct_default = True
             if target is not None and any(value in {"--help", "-h"} for value in resource_args):
                 self._show_route_help(ctx, target, resource, action)
             if target is None:
                 # Unknown or missing actions intentionally remain invalid.
                 args = [resource, course, *resource_args]
             else:
-                args = [target, course, *(resource_args if direct_search else resource_args[1:])]
+                args = [target, course, *(resource_args if direct_default else resource_args[1:])]
         return super().parse_args(ctx, args)
 
     def shell_complete(self, ctx: ClickContext, incomplete: str) -> list[CompletionItem]:
@@ -131,7 +151,7 @@ courses_app = typer.Typer(
         "Inspect enrolled courses.\n\n"
         "Course overview: mcv courses COURSE\n"
         "Course resources: mcv courses COURSE RESOURCE ACTION [ARGS] [OPTIONS]\n"
-        "Direct course pages: playlists, about, portfolio, search."
+        "Direct course pages: playlists, media-gallery, about, portfolio, search."
     ),
     no_args_is_help=True,
     context_settings=_HELP_CONTEXT_SETTINGS,

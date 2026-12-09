@@ -16,6 +16,7 @@ from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
 from mcv_api.resources.groups.models import StudentGroup
 from mcv_api.resources.materials.models import Material, MaterialFolder
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from mcv_api.resources.meetings.models import MeetingCollection, OnlineMeeting
 from mcv_api.resources.playlists.models import PlaylistCollection
 from mcv_api.resources.schedule.models import ScheduleCollection
@@ -425,9 +426,11 @@ class CacheStore:
             "assignments": 0,
             "announcements": 0,
             "meetings": 0,
+            "media_entries": 0,
             "playlist_collections": 0,
             "schedule_collections": 0,
             "meeting_collections": 0,
+            "media_gallery_collections": 0,
             "groupings": 0,
             "semesters": 0,
         }
@@ -464,9 +467,13 @@ class CacheStore:
                 "assignments": self._count_resource(connection, ResourceType.ASSIGNMENT),
                 "announcements": self._count_resource(connection, ResourceType.ANNOUNCEMENT),
                 "meetings": self._count_resource(connection, ResourceType.MEETING),
+                "media_entries": self._count_resource(connection, ResourceType.MEDIA),
                 "playlist_collections": self._count_collection(connection, "playlist"),
                 "schedule_collections": self._count_collection(connection, "schedule"),
                 "meeting_collections": self._count_collection(connection, "meeting"),
+                "media_gallery_collections": self._count_collection(
+                    connection, "media_gallery"
+                ),
                 "groupings": self._count(connection, "groupings"),
                 "semesters": self._count(connection, "semesters"),
             }
@@ -714,7 +721,7 @@ class CacheStore:
 
     def upsert_resources(
         self,
-        resources: Iterable[Material | Assignment | Announcement | OnlineMeeting],
+        resources: Iterable[Material | Assignment | Announcement | OnlineMeeting | MediaEntry],
     ) -> None:
         values = list(resources)
         if not values:
@@ -731,7 +738,7 @@ class CacheStore:
         self,
         resource_type: ResourceType,
         cv_cid: int,
-        resources: Iterable[Material | Assignment | Announcement | OnlineMeeting],
+        resources: Iterable[Material | Assignment | Announcement | OnlineMeeting | MediaEntry],
     ) -> None:
         now = _timestamp()
         connection = self._open()
@@ -747,7 +754,9 @@ class CacheStore:
 
     def record_collection_status(
         self,
-        collection: PlaylistCollection | ScheduleCollection | MeetingCollection,
+        collection: (
+            PlaylistCollection | ScheduleCollection | MeetingCollection | MediaGalleryCollection
+        ),
     ) -> None:
         now = _timestamp()
         connection = self._open()
@@ -790,7 +799,7 @@ class CacheStore:
     @staticmethod
     def _upsert_resources(
         connection: sqlite3.Connection,
-        resources: Iterable[Material | Assignment | Announcement | OnlineMeeting],
+        resources: Iterable[Material | Assignment | Announcement | OnlineMeeting | MediaEntry],
         now: str,
     ) -> None:
         for resource in resources:
@@ -871,14 +880,24 @@ class CacheStore:
                 self.upsert_folders([value], cv_cid=course_id)
             self.record_value(value.materials, detail_level=detail_level)
             return
-        if isinstance(value, (PlaylistCollection, ScheduleCollection, MeetingCollection)):
+        if isinstance(
+            value,
+            (
+                PlaylistCollection,
+                ScheduleCollection,
+                MeetingCollection,
+                MediaGalleryCollection,
+            ),
+        ):
             self.record_collection_status(value)
-            if isinstance(value, PlaylistCollection) and value.available:
+            if isinstance(value, (PlaylistCollection, MediaGalleryCollection)) and value.available:
                 self.record_searchable_resource(value, detail_level=detail_level)
-            elif isinstance(value, MeetingCollection):
+            if isinstance(value, MeetingCollection):
                 self.record_value(value.meetings, detail_level=detail_level)
+            elif isinstance(value, MediaGalleryCollection):
+                self.record_value(value.entries, detail_level=detail_level)
             return
-        if isinstance(value, (Material, Assignment, Announcement, OnlineMeeting)):
+        if isinstance(value, (Material, Assignment, Announcement, OnlineMeeting, MediaEntry)):
             self.upsert_resources([value])
             self.record_searchable_resource(value, detail_level=detail_level)
             return
@@ -1177,7 +1196,7 @@ class CacheStore:
 
     def search_by_item_id(
         self,
-        item_id: int,
+        item_id: int | str,
         *,
         cv_cid: int | None = None,
         cv_cids: Collection[int] | None = None,
@@ -1445,15 +1464,15 @@ class CacheStore:
                     )
                     for row in rows
                 ]
-                playlist_conditions = [
-                    "collection_status.collection_type = 'playlist'",
+                collection_conditions = [
+                    "collection_status.collection_type IN ('playlist', 'media_gallery')",
                     "collection_status.available = 1",
                 ]
-                playlist_params: list[SQLiteValue] = []
+                collection_params: list[SQLiteValue] = []
                 if cv_cid is not None:
-                    playlist_conditions.append("courses.cv_cid = ?")
-                    playlist_params.append(cv_cid)
-                playlist_condition, playlist_semester_params = (
+                    collection_conditions.append("courses.cv_cid = ?")
+                    collection_params.append(cv_cid)
+                collection_condition, collection_semester_params = (
                     self._completion_semester_condition(
                         connection,
                         semesters=semesters,
@@ -1461,34 +1480,47 @@ class CacheStore:
                         prefix="courses.",
                     )
                 )
-                if playlist_condition is not None:
-                    playlist_conditions.append(playlist_condition)
-                    playlist_params.extend(playlist_semester_params)
-                playlist_query = (
-                    "SELECT DISTINCT courses.cv_cid, courses.title "
+                if collection_condition is not None:
+                    collection_conditions.append(collection_condition)
+                    collection_params.extend(collection_semester_params)
+                collection_query = (
+                    "SELECT DISTINCT collection_status.collection_type, "
+                    "courses.cv_cid, courses.title "
                     "FROM courses JOIN collection_status "
                     "ON collection_status.cv_cid = courses.cv_cid "
                     "WHERE "
-                    + " AND ".join(playlist_conditions)
-                    + " ORDER BY courses.title, courses.cv_cid"
+                    + " AND ".join(collection_conditions)
+                    + " ORDER BY collection_status.collection_type, courses.title, courses.cv_cid"
                 )
-                playlist_rows = connection.execute(
-                    playlist_query,
-                    playlist_params,
+                collection_rows = connection.execute(
+                    collection_query,
+                    collection_params,
                 ).fetchall()
-                seen_playlist_courses: set[int] = set()
-                for row in playlist_rows:
-                    course_id = int(row[0])
-                    if course_id in seen_playlist_courses:
+                seen_collections: set[tuple[str, int]] = set()
+                for row in collection_rows:
+                    collection_type = str(row[0])
+                    course_id = int(row[1])
+                    key = (collection_type, course_id)
+                    if key in seen_collections:
                         continue
-                    seen_playlist_courses.add(course_id)
+                    seen_collections.add(key)
+                    resource_type = (
+                        ResourceType.MEDIA_GALLERY
+                        if collection_type == "media_gallery"
+                        else ResourceType.PLAYLIST
+                    )
+                    default_help = (
+                        "course media gallery"
+                        if resource_type is ResourceType.MEDIA_GALLERY
+                        else "course playlist"
+                    )
                     candidates.append(
                         (
-                            ResourceType.PLAYLIST.value,
-                            str(row[1] or "course playlist"),
+                            resource_type.value,
+                            str(row[2] or default_help),
                             str(
                                 ResourceRefRow(
-                                    resource_type=ResourceType.PLAYLIST,
+                                    resource_type=resource_type,
                                     cv_cid=course_id,
                                     item_id=None,
                                 )
@@ -1606,11 +1638,16 @@ class ResourceRefRow:
         *,
         resource_type: ResourceType | str,
         cv_cid: int,
-        item_id: int | None,
+        item_id: int | str | None,
     ) -> None:
         self.resource_type = ResourceType(resource_type)
         self.cv_cid = cv_cid
-        self.item_id = item_id
+        if self.resource_type in (ResourceType.PLAYLIST, ResourceType.MEDIA_GALLERY):
+            self.item_id: int | str | None = None
+        elif self.resource_type is ResourceType.MEDIA and item_id is not None:
+            self.item_id = str(item_id)
+        else:
+            self.item_id = item_id
 
     def __str__(self) -> str:
         return str(

@@ -1167,7 +1167,7 @@ def validate_record(feature: str, record: Any, *, expected_cv_cid: int) -> dict[
     return dict(data)
 
 
-def identity(value: Any) -> tuple[str, str, int, int | None]:
+def identity(value: Any) -> tuple[str, str, int, int | str | None]:
     data = payload(value)
     if not isinstance(data, Mapping):
         raise AssertionError("resource output is not an object")

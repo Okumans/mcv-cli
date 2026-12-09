@@ -50,7 +50,7 @@ class AddressableResource(Resource):
         )
 
     @property
-    def reference_item_id(self) -> int | None:
+    def reference_item_id(self) -> int | str | None:
         """Return the item id encoded by :attr:`ref`, if one exists."""
 
         raise NotImplementedError

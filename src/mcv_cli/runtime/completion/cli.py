@@ -137,8 +137,18 @@ _COURSE_RESOURCES = {
     "groups": "Student groups",
     "portfolio": "Student portfolio",
     "playlists": "Course video playlists",
+    "media-gallery": "Course media gallery",
+    "media": "Course media gallery (alias)",
     "web-resources": "External course links",
     "search": "Search cached course content",
+}
+_MEDIA_GALLERY_ACTIONS = {
+    "list": "List media entries",
+    "show": "Show media entry details",
+    "transcript": "Fetch media captions/transcript",
+    "comments": "Show media entry comments",
+    "download": "Download media, thumbnail, or attachment",
+    "search": "Search cached media entries",
 }
 _COURSE_ACTIONS = {
     "materials": {
@@ -165,9 +175,51 @@ _COURSE_ACTIONS = {
         "search": "Search cached meetings",
     },
     "playlists": {"search": "Search cached playlists"},
+    "media-gallery": _MEDIA_GALLERY_ACTIONS,
+    "media": _MEDIA_GALLERY_ACTIONS,
     "schedule": {"list": "List schedule events"},
     "groups": {"list": "List student groups"},
     "web-resources": {"list": "List external course links"},
+}
+_MEDIA_LIST_OPTIONS = {
+    "--select": "Select output fields",
+    "--fields": "Select output fields",
+    "--ids": "Print entry ids",
+    "--no-enrich": "Skip Kaltura metadata enrichment",
+    **_LIST_OPTIONS,
+}
+_MEDIA_SHOW_OPTIONS = {
+    "--no-comments": "Skip fetching comment threads",
+    "--streams": "Resolve playback and download stream URLs",
+    "--help": "Show help",
+    "-h": "Show help",
+}
+_MEDIA_TRANSCRIPT_OPTIONS = {
+    "--format": "Transcript format (srt, vtt, txt, dfxp)",
+    "--lang": "Preferred caption language or track label",
+    "--output": "Write transcript to a local file",
+    "-o": "Write transcript to a local file",
+    "--force": "Overwrite an existing output file",
+    "--help": "Show help",
+    "-h": "Show help",
+}
+_MEDIA_COMMENTS_OPTIONS = {
+    "--help": "Show help",
+    "-h": "Show help",
+}
+_MEDIA_DOWNLOAD_OPTIONS = {
+    "--output": "Output file path",
+    "-o": "Output file path",
+    "--flavor": "Specific Kaltura flavor id or label",
+    "--thumbnail": "Download thumbnail JPEG",
+    "--width": "Thumbnail width in pixels",
+    "--height": "Thumbnail height in pixels",
+    "--second": "Video timestamp in seconds",
+    "--slices": "Filmstrip slice count",
+    "--attachment": "Download attachment asset by id",
+    "--force": "Overwrite an existing output file",
+    "--help": "Show help",
+    "-h": "Show help",
 }
 _COURSE_OPTIONS = {
     ("materials", "list"): {
@@ -203,6 +255,18 @@ _COURSE_OPTIONS = {
     },
     ("meetings", "search"): _SEARCH_OPTIONS,
     ("playlists", "search"): _SEARCH_OPTIONS,
+    ("media-gallery", "list"): _MEDIA_LIST_OPTIONS,
+    ("media-gallery", "show"): _MEDIA_SHOW_OPTIONS,
+    ("media-gallery", "transcript"): _MEDIA_TRANSCRIPT_OPTIONS,
+    ("media-gallery", "comments"): _MEDIA_COMMENTS_OPTIONS,
+    ("media-gallery", "download"): _MEDIA_DOWNLOAD_OPTIONS,
+    ("media-gallery", "search"): _SEARCH_OPTIONS,
+    ("media", "list"): _MEDIA_LIST_OPTIONS,
+    ("media", "show"): _MEDIA_SHOW_OPTIONS,
+    ("media", "transcript"): _MEDIA_TRANSCRIPT_OPTIONS,
+    ("media", "comments"): _MEDIA_COMMENTS_OPTIONS,
+    ("media", "download"): _MEDIA_DOWNLOAD_OPTIONS,
+    ("media", "search"): _SEARCH_OPTIONS,
 }
 
 

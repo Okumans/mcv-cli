@@ -6,6 +6,7 @@ from mcv_api.core.refs import ResourceType
 from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
 from mcv_api.resources.materials.models import Material, MaterialFolder
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from mcv_api.resources.playlists.models import PlaylistCollection
 
 from mcv_cli.runtime.cache import CacheStore
@@ -311,3 +312,46 @@ def test_completion_hides_known_unavailable_optional_collections(tmp_path, monke
     ]
 
     assert "playlists" not in resources
+
+
+def test_completion_supports_media_gallery_resources_actions_and_refs(
+    tmp_path, monkeypatch
+) -> None:
+    cache = CacheStore(profile_name="default", provider="chula", root=tmp_path)
+    cache.upsert_courses([Course(cv_cid=86428, course_no="2110575", title="IoT")])
+    cache.record_value(
+        MediaGalleryCollection(
+            cv_cid=86428,
+            entries=[MediaEntry(cv_cid=86428, entry_id="1_ppeevgcy", title="Lecture 1")],
+        )
+    )
+    monkeypatch.setattr("mcv_cli.runtime.completion.active_cache_path", lambda: cache.path)
+
+    course_resources = [
+        item.value for item in complete_course_group(SimpleNamespace(args=["2110575"]), "")
+    ]
+    assert "media-gallery" in course_resources
+    assert "media" in course_resources
+
+    for alias in ("media-gallery", "media"):
+        actions = [
+            item.value
+            for item in complete_course_group(SimpleNamespace(args=["2110575", alias]), "")
+        ]
+        assert actions == ["list", "show", "transcript", "comments", "download", "search"]
+        for action in ("show", "transcript", "comments", "download"):
+            refs = [
+                item.value
+                for item in complete_course_group(
+                    SimpleNamespace(args=["2110575", alias, action]),
+                    "mcv:",
+                )
+            ]
+            assert refs == ["mcv:media:86428:1_ppeevgcy"]
+
+    cache.record_collection_status(MediaGalleryCollection(cv_cid=86428, available=False))
+    hidden = [
+        item.value for item in complete_course_group(SimpleNamespace(args=["2110575"]), "")
+    ]
+    assert "media-gallery" not in hidden
+    assert "media" not in hidden

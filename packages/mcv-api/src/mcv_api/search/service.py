@@ -73,12 +73,26 @@ class SearchClient:
                 for document in documents[:limit]
             ]
 
-        if exact:
-            documents = self.repository.search_documents(
+        documents = list(
+            self.repository.search_documents(
                 **_course_filter_kwargs(selected_courses),
                 resource_types=selected_types,
                 limit=1000,
             )
+        )
+        string_id_matches = [
+            document
+            for document in documents
+            if isinstance(document.ref.item_id, str)
+            and document.ref.item_id.casefold() == normalized.casefold()
+        ]
+        if string_id_matches:
+            return [
+                _result(document, score=10000.0, query=normalized)
+                for document in string_id_matches[:limit]
+            ]
+
+        if exact:
             return [
                 _result(
                     document,
@@ -96,13 +110,6 @@ class SearchClient:
                 **_course_filter_kwargs(selected_courses),
                 resource_types=selected_types,
                 limit=100,
-            )
-        )
-        documents = list(
-            self.repository.search_documents(
-                **_course_filter_kwargs(selected_courses),
-                resource_types=selected_types,
-                limit=1000,
             )
         )
         by_ref = {str(candidate.document.ref): candidate for candidate in candidates}

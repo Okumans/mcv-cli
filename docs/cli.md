@@ -32,6 +32,10 @@ mcv courses 2110575 announcements list
 mcv courses 2110575 meetings list
 mcv courses 2110575 schedule list
 mcv courses 2110575 playlists
+mcv courses 2110575 media-gallery list
+mcv courses 2110575 media show 1_ppeevgcy
+mcv courses 2110575 media transcript 1_ppeevgcy --format srt
+mcv courses 2110575 media comments 1_ppeevgcy
 mcv courses 2110575 about
 mcv courses 2110575 groups list
 mcv courses 2110575 portfolio
@@ -43,6 +47,10 @@ the student, but the CLI does not answer or submit work. Meeting lists show
 meetings dated today by default, including meetings whose scheduled time has
 passed. Use `--include-past` to include meetings from all dates. Meeting links
 and recordings are displayed as metadata; the CLI does not open or join them.
+`media-gallery` (short alias `media`) defaults to `list` when no action is
+given; pass `--no-enrich` to skip Kaltura metadata enrichment, `--no-comments`
+or `--streams` on `show`, `--format srt|vtt|txt|dfxp` and `--lang` on
+`transcript`, and `--flavor`, `--thumbnail`, or `--attachment` on `download`.
 
 ## Status dashboard
 
@@ -97,6 +105,7 @@ mcv courses 2110575 announcements search "deadline"
 mcv courses 2110575 meetings search "zoom"
 mcv courses 2110575 materials search "docker"
 mcv courses 2110575 playlists search "lecture"
+mcv courses 2110575 media-gallery search "lecture"
 ```
 
 Cross-course typed commands accept canonical references or supported official
@@ -152,7 +161,9 @@ Canonical references have a course-qualified form:
 mcv:<resource-type>:<cv_cid>:<item_id>
 ```
 
-Course playlists use the special course-level form `mcv:playlist:<cv_cid>`.
+Course playlists use the special course-level form `mcv:playlist:<cv_cid>`, and
+course media galleries use `mcv:media-gallery:<cv_cid>`. Individual Media
+Gallery entries use string Kaltura entry ids: `mcv:media:<cv_cid>:<entry_id>`.
 The course qualifier prevents a raw item id from being ambiguous.
 
 ## `mcv get`
@@ -163,7 +174,9 @@ Resolve one or more references in input order:
 mcv get mcv:assignment:86428:2160997
 mcv get \
   mcv:assignment:86428:2160997 \
-  mcv:material:86428:2160993
+  mcv:material:86428:2160993 \
+  mcv:media:86428:1_ppeevgcy
+mcv get mcv:media-gallery:86428
 ```
 
 Supported official MyCourseVille URLs are accepted as well:
@@ -172,6 +185,7 @@ Supported official MyCourseVille URLs are accepted as well:
 mcv get "https://www.mycourseville.com/?q=courseville/worksheet/78748/1889560"
 mcv get "https://www.mycourseville.com/?q=courseville/course/123/view_content_node_9_material"
 mcv get "https://www.mycourseville.com/?q=courseville/course/78748/playlist"
+mcv get "https://www.mycourseville.com/?q=courseville/course/86428/media_gallery"
 ```
 
 URLs are restricted to the official host and normalized to the same typed
@@ -211,11 +225,15 @@ success/error discriminator.
 
 ## Downloads and archives
 
-Download a material or archive a material folder:
+Download a material, archive a material folder, or save Media Gallery assets:
 
 ```bash
 mcv courses 2110575 materials download 2160993 --output ./lecture.pdf
 mcv courses 2110575 materials archive "Week 1" --output ./week-1.zip
+mcv courses 2110575 media-gallery download 1_ppeevgcy --output ./lecture.mp4
+mcv courses 2110575 media-gallery download 1_ppeevgcy --thumbnail --width 640 --output ./thumb.jpg
+mcv courses 2110575 media-gallery download 1_ppeevgcy --attachment 0_att123 --output ./chat.txt
+mcv courses 2110575 media-gallery transcript 1_ppeevgcy --format srt --output ./captions.srt
 ```
 
 When `--output` is omitted, downloads use the remote filename and archives use

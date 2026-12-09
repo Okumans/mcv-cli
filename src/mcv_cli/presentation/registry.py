@@ -25,6 +25,15 @@ from .resources.materials import (
     render_material_folders,
     render_materials,
 )
+from .resources.media_gallery import (
+    render_media_comments,
+    render_media_entries,
+    render_media_entry,
+    render_media_gallery_collection,
+    render_media_gallery_collections,
+    render_media_stream_info,
+    render_media_transcript,
+)
 from .resources.meetings import (
     render_meeting,
     render_meeting_collection,
@@ -70,6 +79,13 @@ def renderer_for(value: object) -> Renderer | None:
         Material,
         MaterialFolder,
     )
+    from mcv_api.resources.media_gallery.models import (
+        MediaCommentsResult,
+        MediaEntry,
+        MediaGalleryCollection,
+        MediaStreamInfo,
+        MediaTranscript,
+    )
     from mcv_api.resources.meetings.models import MeetingCollection, MeetingRecording, OnlineMeeting
     from mcv_api.resources.playlists.models import PlaylistCollection
     from mcv_api.resources.portfolio.models import Portfolio
@@ -105,6 +121,14 @@ def renderer_for(value: object) -> Renderer | None:
         (StudentGroup, Renderer(render_group, render_groups)),
         (Portfolio, Renderer(render_portfolio)),
         (PlaylistCollection, Renderer(render_playlist_collection, render_playlist_collections)),
+        (MediaEntry, Renderer(render_media_entry, render_media_entries)),
+        (
+            MediaGalleryCollection,
+            Renderer(render_media_gallery_collection, render_media_gallery_collections),
+        ),
+        (MediaTranscript, Renderer(render_media_transcript)),
+        (MediaCommentsResult, Renderer(render_media_comments)),
+        (MediaStreamInfo, Renderer(render_media_stream_info)),
         (WebResource, Renderer(render_web_resource, render_web_resources)),
         (SearchResult, Renderer(render_search_result, render_search_results)),
         (StatusSnapshot, Renderer(render_status, expanded_single=render_status_expanded)),

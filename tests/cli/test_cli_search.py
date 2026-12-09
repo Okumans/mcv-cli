@@ -7,6 +7,7 @@ import pytest
 from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
 from mcv_api.resources.materials.models import Material
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from typer.testing import CliRunner
 
 from mcv_cli.cli import fuzzy as fuzzy_cli
@@ -239,6 +240,8 @@ def test_search_help_exposes_interactive_fuzzy_selection() -> None:
         ["courses", "2110575", "announcements", "search"],
         ["courses", "2110575", "meetings", "search"],
         ["courses", "2110575", "playlists", "search"],
+        ["courses", "2110575", "media-gallery", "search"],
+        ["courses", "2110575", "media", "search"],
     ],
 )
 def test_every_search_alias_exposes_interactive_fuzzy_selection(command: list[str]) -> None:
@@ -378,3 +381,41 @@ def test_course_search_rejects_unknown_course_without_refresh(monkeypatch, tmp_p
 
     assert result.exit_code != 0
     assert "use --refresh" in result.stderr
+
+
+def test_course_media_gallery_search_matches_entry_and_entry_id(monkeypatch, tmp_path) -> None:
+    cache = _cache(tmp_path)
+    cache.record_value(
+        MediaGalleryCollection(
+            cv_cid=86428,
+            entries=[
+                MediaEntry(
+                    cv_cid=86428,
+                    entry_id="1_ppeevgcy",
+                    title="Kubernetes Networking Lecture",
+                    description="Pods and CNI plugins.",
+                )
+            ],
+        )
+    )
+    monkeypatch.setattr("mcv_cli.cli.commands.search.cache_namespace", lambda: cache)
+
+    by_text = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media-gallery", "search", "kubernetes", "-r"],
+    )
+    by_alias_id = runner.invoke(
+        app,
+        ["--quiet", "courses", "2110575", "media", "search", "1_ppeevgcy", "-r"],
+    )
+    by_ref = runner.invoke(
+        app,
+        ["--quiet", "search", "mcv:media:86428:1_ppeevgcy", "-r"],
+    )
+
+    assert by_text.exit_code == 0, by_text.output
+    assert by_text.stdout.strip() == "mcv:media:86428:1_ppeevgcy"
+    assert by_alias_id.exit_code == 0, by_alias_id.output
+    assert by_alias_id.stdout.strip() == "mcv:media:86428:1_ppeevgcy"
+    assert by_ref.exit_code == 0, by_ref.output
+    assert by_ref.stdout.strip() == "mcv:media:86428:1_ppeevgcy"

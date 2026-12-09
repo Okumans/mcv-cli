@@ -457,6 +457,8 @@ def complete_course_group(ctx: object, incomplete: str) -> list[CompletionCandid
             "groups": "Student groups",
             "portfolio": "Student portfolio",
             "playlists": "Course video playlists",
+            "media-gallery": "Course media gallery",
+            "media": "Course media gallery (alias)",
             "web-resources": "External course links",
             "search": "Search cached course content",
         }
@@ -470,6 +472,8 @@ def complete_course_group(ctx: object, incomplete: str) -> list[CompletionCandid
             "playlists": "playlist",
             "schedule": "schedule",
             "meetings": "meeting",
+            "media-gallery": "media_gallery",
+            "media": "media_gallery",
         }
         unavailable_optional: set[str] = set()
         if index is not None and cached_course_id is not None:
@@ -485,6 +489,14 @@ def complete_course_group(ctx: object, incomplete: str) -> list[CompletionCandid
         ]
 
     resource = args[1]
+    media_actions = {
+        "list": "List media entries",
+        "show": "Show media entry details",
+        "transcript": "Fetch media captions/transcript",
+        "comments": "Show media entry comments",
+        "download": "Download media, thumbnail, or attachment",
+        "search": "Search cached media entries",
+    }
     actions = {
         "materials": {
             "list": "List materials",
@@ -510,6 +522,8 @@ def complete_course_group(ctx: object, incomplete: str) -> list[CompletionCandid
             "search": "Search cached meetings",
         },
         "playlists": {"search": "Search cached playlists"},
+        "media-gallery": media_actions,
+        "media": media_actions,
         "schedule": {"list": "List schedule events"},
         "groups": {"list": "List student groups"},
         "web-resources": {"list": "List external course links"},
@@ -544,6 +558,8 @@ def complete_course_group(ctx: object, incomplete: str) -> list[CompletionCandid
         "assignments": "assignment",
         "announcements": "announcement",
         "meetings": "meeting",
+        "media-gallery": "media",
+        "media": "media",
     }
     if (resource, action) in {
         ("materials", "show"),
@@ -551,6 +567,14 @@ def complete_course_group(ctx: object, incomplete: str) -> list[CompletionCandid
         ("assignments", "show"),
         ("announcements", "show"),
         ("meetings", "show"),
+        ("media-gallery", "show"),
+        ("media-gallery", "transcript"),
+        ("media-gallery", "comments"),
+        ("media-gallery", "download"),
+        ("media", "show"),
+        ("media", "transcript"),
+        ("media", "comments"),
+        ("media", "download"),
     }:
         return completion_items(
             "refs",

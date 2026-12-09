@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import os
+import tempfile
 from pathlib import Path
+from typing import cast
 
 import typer
+from mcv_api.core.filesystem import set_private_fd, set_private_file
 from mcv_api.core.refs import ResourceType, ref_for_resource
 from mcv_api.resources.about.models import CourseAbout
 from mcv_api.resources.announcements.models import Announcement
@@ -15,6 +20,14 @@ from mcv_api.resources.materials.models import (
     DownloadResult,
     Material,
     MaterialFolder,
+)
+from mcv_api.resources.media_gallery.models import (
+    MediaCommentsResult,
+    MediaEntry,
+    MediaGalleryCollection,
+    MediaStreamInfo,
+    MediaTranscript,
+    TranscriptFormat,
 )
 from mcv_api.resources.meetings.models import MeetingCollection, OnlineMeeting
 from mcv_api.resources.playlists.models import PlaylistCollection
@@ -33,6 +46,7 @@ from ..context import (
     course_id,
     fetch_many,
     make_api,
+    media_entry_id_for_course,
     progress_options,
     project_records,
     resource_item_id_for_course,
@@ -41,15 +55,18 @@ from ..context import (
     selected_semester,
     semester_scope_kwargs,
 )
-from ..errors import NotFoundError, UsageError
+from ..errors import DownloadError, NotFoundError, UsageError
 from .search import (
     search_course,
     search_course_announcements,
     search_course_assignments,
     search_course_materials,
+    search_course_media_gallery,
     search_course_meetings,
     search_course_playlists,
 )
+
+_TRANSCRIPT_FORMATS = frozenset({"srt", "vtt", "txt", "dfxp"})
 
 
 def register(app: typer.Typer) -> None:
@@ -76,6 +93,12 @@ def register(app: typer.Typer) -> None:
     app.command("portfolio_show", hidden=True)(portfolio_show)
     app.command("playlists_show", hidden=True)(playlists_show)
     app.command("playlists_search", hidden=True)(search_course_playlists)
+    app.command("media_gallery_list", hidden=True)(media_gallery_list)
+    app.command("media_gallery_show", hidden=True)(media_gallery_show)
+    app.command("media_gallery_transcript", hidden=True)(media_gallery_transcript)
+    app.command("media_gallery_comments", hidden=True)(media_gallery_comments)
+    app.command("media_gallery_download", hidden=True)(media_gallery_download)
+    app.command("media_gallery_search", hidden=True)(search_course_media_gallery)
     app.command("web_resources_list", hidden=True)(web_resources_list)
     app.command("search_course", hidden=True)(search_course)
 
@@ -546,6 +569,337 @@ def playlists_show(
             return await api.playlists.list(await course_id(api, course, semester=semester))
 
     run(ctx, action, display_mode="detail")
+
+
+def media_gallery_list(
+    ctx: typer.Context,
+    course: str = typer.Argument(
+        ..., help="Course id or course number.", autocompletion=complete_courses
+    ),
+    select_fields: str | None = typer.Option(
+        None,
+        "--select",
+        "--fields",
+        help="Return only comma-separated fields, for example entry_id,title.",
+    ),
+    ids: bool = typer.Option(
+        False,
+        "--ids",
+        help="Print media entry ids one per line for shell command substitution.",
+    ),
+    refs: bool = typer.Option(
+        False,
+        "--refs",
+        "-r",
+        help="Print canonical resource references one per line.",
+    ),
+    all_fields: bool = typer.Option(
+        False,
+        "--all",
+        "-a",
+        help="Show expanded rows with ids and canonical references.",
+    ),
+    no_enrich: bool = typer.Option(
+        False,
+        "--no-enrich",
+        help="Skip Kaltura metadata enrichment and return channel card fields only.",
+    ),
+) -> None:
+    async def action() -> (
+        ShellIdList | list[MediaEntry] | MediaGalleryCollection | list[dict[str, object]]
+    ):
+        if sum((ids, refs, select_fields is not None)) > 1:
+            raise UsageError("Choose only one of --ids, --refs, or --select.")
+        semester = selected_semester(ctx)
+        async with make_api() as api:
+            cv_cid = await course_id(api, course, semester=semester)
+            collection = await api.media_gallery.list(cv_cid, enrich=not no_enrich)
+            entries = collection.entries
+            if ids:
+                return ShellIdList(entry.entry_id for entry in entries)
+            if refs:
+                return resource_refs(entries, cv_cid=cv_cid)
+            if select_fields is not None:
+                return project_records(
+                    entries,
+                    select_fields,
+                    available_fields=set(MediaEntry.model_fields) | {"ref"},
+                    computed_fields={
+                        "ref": lambda entry: str(
+                            ref_for_resource(
+                                entry.model_copy(update={"cv_cid": entry.cv_cid or cv_cid})
+                            )
+                        )
+                    },
+                )
+            return entries if collection.available else collection
+
+    run(ctx, action, display_mode="expanded" if all_fields else "collection")
+
+
+def media_gallery_show(
+    ctx: typer.Context,
+    course: str = typer.Argument(..., autocompletion=complete_courses),
+    entry_ids: list[str] = typer.Argument(
+        ...,
+        help="One or more media entry ids or canonical refs.",
+        autocompletion=complete_refs_for(ResourceType.MEDIA),
+    ),
+    no_comments: bool = typer.Option(
+        False,
+        "--no-comments",
+        help="Skip fetching comment threads.",
+    ),
+    streams: bool = typer.Option(
+        False,
+        "--streams",
+        help="Resolve playback and download stream URLs instead of entry metadata.",
+    ),
+) -> None:
+    async def action() -> MediaEntry | list[MediaEntry] | MediaStreamInfo | list[MediaStreamInfo]:
+        semester = selected_semester(ctx)
+        async with make_api() as api:
+            cv_cid = await course_id(api, course, semester=semester)
+            if streams:
+                stream_values = await fetch_many(
+                    ctx,
+                    entry_ids,
+                    lambda value: api.media_gallery.stream_urls(
+                        cv_cid,
+                        media_entry_id_for_course(value, cv_cid=cv_cid),
+                    ),
+                    description="Resolving media streams",
+                )
+                return stream_values[0] if len(stream_values) == 1 else stream_values
+            entry_values = await fetch_many(
+                ctx,
+                entry_ids,
+                lambda value: api.media_gallery.get(
+                    cv_cid,
+                    media_entry_id_for_course(value, cv_cid=cv_cid),
+                    include_comments=not no_comments,
+                ),
+                description="Fetching media entries",
+            )
+            return entry_values[0] if len(entry_values) == 1 else entry_values
+
+    run(ctx, action, display_mode="detail")
+
+
+def media_gallery_transcript(
+    ctx: typer.Context,
+    course: str = typer.Argument(..., autocompletion=complete_courses),
+    entry_id: str = typer.Argument(
+        ...,
+        help="Media entry id or canonical ref.",
+        autocompletion=complete_refs_for(ResourceType.MEDIA),
+    ),
+    transcript_format: str = typer.Option(
+        "txt",
+        "--format",
+        help="Transcript format: srt, vtt, txt, or dfxp.",
+    ),
+    lang: str | None = typer.Option(
+        None,
+        "--lang",
+        help="Preferred caption language or track label.",
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Write transcript text to a local file.",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Overwrite an existing output file.",
+    ),
+) -> None:
+    async def action() -> MediaTranscript | DownloadResult:
+        if transcript_format not in _TRANSCRIPT_FORMATS:
+            raise UsageError(
+                f'Unsupported transcript format "{transcript_format}". '
+                "Choose srt, vtt, txt, or dfxp."
+            )
+        selected_format = cast(TranscriptFormat, transcript_format)
+        semester = selected_semester(ctx)
+        async with make_api() as api:
+            cv_cid = await course_id(api, course, semester=semester)
+            resolved_id = media_entry_id_for_course(entry_id, cv_cid=cv_cid)
+            result = await api.media_gallery.transcript(
+                cv_cid,
+                resolved_id,
+                format=selected_format,
+                language=lang,
+            )
+            if result is None:
+                attachments = await api.media_gallery.attachments(cv_cid, resolved_id)
+                return MediaTranscript(
+                    entry_id=resolved_id,
+                    available=False,
+                    format=selected_format,
+                    attachments=attachments,
+                )
+            if output is not None and result.content is not None:
+                return _write_transcript_file(output, result.content, force=force)
+            return result
+
+    run(ctx, action, display_mode="detail")
+
+
+def media_gallery_comments(
+    ctx: typer.Context,
+    course: str = typer.Argument(..., autocompletion=complete_courses),
+    entry_id: str = typer.Argument(
+        ...,
+        help="Media entry id or canonical ref.",
+        autocompletion=complete_refs_for(ResourceType.MEDIA),
+    ),
+) -> None:
+    async def action() -> MediaCommentsResult:
+        semester = selected_semester(ctx)
+        async with make_api() as api:
+            cv_cid = await course_id(api, course, semester=semester)
+            resolved_id = media_entry_id_for_course(entry_id, cv_cid=cv_cid)
+            return await api.media_gallery.comments(cv_cid, resolved_id)
+
+    run(ctx, action, display_mode="detail")
+
+
+def media_gallery_download(
+    ctx: typer.Context,
+    course: str = typer.Argument(..., autocompletion=complete_courses),
+    entry_id: str = typer.Argument(
+        ...,
+        help="Media entry id or canonical ref.",
+        autocompletion=complete_refs_for(ResourceType.MEDIA),
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Output file path.",
+    ),
+    flavor: str | None = typer.Option(
+        None,
+        "--flavor",
+        help="Specific Kaltura flavor id or label (for example 720p or original).",
+    ),
+    thumbnail: bool = typer.Option(
+        False,
+        "--thumbnail",
+        help="Download the entry thumbnail JPEG instead of media.",
+    ),
+    width: int | None = typer.Option(
+        None,
+        "--width",
+        help="Thumbnail width in pixels (requires --thumbnail).",
+    ),
+    height: int | None = typer.Option(
+        None,
+        "--height",
+        help="Thumbnail height in pixels (requires --thumbnail).",
+    ),
+    second: int | None = typer.Option(
+        None,
+        "--second",
+        help="Thumbnail timestamp in seconds (requires --thumbnail).",
+    ),
+    slices: int | None = typer.Option(
+        None,
+        "--slices",
+        help="Filmstrip slice count for thumbnail (requires --thumbnail).",
+    ),
+    attachment: str | None = typer.Option(
+        None,
+        "--attachment",
+        help="Download an attachment asset by id instead of media.",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Overwrite an existing output file.",
+    ),
+) -> None:
+    async def action() -> DownloadResult:
+        if thumbnail and attachment is not None:
+            raise UsageError("Choose either --thumbnail or --attachment, not both.")
+        if (
+            width is not None or height is not None or second is not None or slices is not None
+        ) and not thumbnail:
+            raise UsageError("--width, --height, --second, and --slices require --thumbnail.")
+        if flavor is not None and (thumbnail or attachment is not None):
+            raise UsageError("--flavor cannot be combined with --thumbnail or --attachment.")
+        semester = selected_semester(ctx)
+        async with make_api() as api:
+            cv_cid = await course_id(api, course, semester=semester)
+            resolved_id = media_entry_id_for_course(entry_id, cv_cid=cv_cid)
+            if thumbnail:
+                return await api.media_gallery.download_thumbnail(
+                    cv_cid,
+                    resolved_id,
+                    output,
+                    width=width,
+                    height=height,
+                    second=second,
+                    slices=slices,
+                    force=force,
+                )
+            if attachment is not None:
+                return await api.media_gallery.download_attachment(
+                    cv_cid,
+                    resolved_id,
+                    attachment,
+                    output,
+                    force=force,
+                )
+            return await api.media_gallery.download(
+                cv_cid,
+                resolved_id,
+                output,
+                flavor=flavor,
+                force=force,
+                **progress_options(ctx),
+            )
+
+    run(ctx, action)
+
+
+def _write_transcript_file(output: Path, content: str, *, force: bool) -> DownloadResult:
+    if output.exists() and not force:
+        raise DownloadError(
+            f"Refusing to overwrite existing file: {output}",
+            operation="transcript",
+        )
+    if not output.parent.exists():
+        raise DownloadError(
+            f"Output directory does not exist: {output.parent}",
+            operation="transcript",
+        )
+    payload = content.encode("utf-8")
+    temporary_path: Path | None = None
+    try:
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{output.name}.",
+            suffix=".part",
+            dir=output.parent,
+        )
+        set_private_fd(fd)
+        temporary_path = Path(temporary_name)
+        with os.fdopen(fd, "wb") as destination:
+            destination.write(payload)
+        os.replace(temporary_path, output)
+        temporary_path = None
+        set_private_file(output)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    return DownloadResult(
+        path=str(output),
+        bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
 
 
 def web_resources_list(

@@ -446,6 +446,39 @@ def search_course_playlists(
     )
 
 
+def search_course_media_gallery(
+    ctx: typer.Context,
+    course: str = typer.Argument(
+        ..., help="Course id or course number.", autocompletion=complete_courses
+    ),
+    query: str | None = typer.Argument(
+        None, help="Text, entry id, or canonical ref to search for; optional with --fuzzy."
+    ),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="Maximum results to return."),
+    exact: bool = typer.Option(
+        False,
+        "--exact",
+        help="Match the complete query phrase literally; disable fuzzy matching.",
+    ),
+    fuzzy: bool = typer.Option(False, "--fuzzy", "-z", help=_FUZZY_HELP),
+    refs: bool = typer.Option(
+        False, "--refs", "-r", help="Print canonical references one per line."
+    ),
+    all_fields: bool = typer.Option(
+        False,
+        "--all",
+        "-a",
+        help="Show expanded rows with ids, references, and scores.",
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Refresh this course before the local search."
+    ),
+) -> None:
+    _run_course_resource_search(
+        ctx, course, query, ResourceType.MEDIA, limit, exact, fuzzy, refs, all_fields, refresh
+    )
+
+
 def _run_course_resource_search(
     ctx: typer.Context,
     course: str,
@@ -584,5 +617,6 @@ __all__ = [
     "search_course_assignments",
     "search_course_announcements",
     "search_course_meetings",
+    "search_course_media_gallery",
     "search_course_playlists",
 ]

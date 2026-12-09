@@ -297,48 +297,64 @@ class CompletionIndex:
             (
                 str(row[0]),
                 str(row[3] or f"{row[0]} {row[2]}"),
-                _resource_ref(str(row[0]), int(row[1]), int(row[2])),
+                _resource_ref(
+                    str(row[0]),
+                    int(row[1]),
+                    str(row[2])
+                    if str(row[0]) == "media"
+                    else (
+                        int(row[2])
+                        if isinstance(row[2], int) or str(row[2]).isdigit()
+                        else str(row[2])
+                    ),
+                ),
             )
             for row in rows
         ]
 
-        playlist_conditions = [
-            "collection_status.collection_type = 'playlist'",
+        collection_conditions = [
+            "collection_status.collection_type IN ('playlist', 'media_gallery')",
             "collection_status.available = 1",
         ]
-        playlist_params: list[SQLiteValue] = []
+        collection_params: list[SQLiteValue] = []
         if cv_cid is not None:
-            playlist_conditions.append("courses.cv_cid = ?")
-            playlist_params.append(cv_cid)
-        playlist_condition, playlist_semester_params = self._completion_semester_condition(
+            collection_conditions.append("courses.cv_cid = ?")
+            collection_params.append(cv_cid)
+        collection_condition, collection_semester_params = self._completion_semester_condition(
             connection,
             semesters=semesters,
             all_semesters=all_semesters,
             prefix="courses.",
         )
-        if playlist_condition is not None:
-            playlist_conditions.append(playlist_condition)
-            playlist_params.extend(playlist_semester_params)
-        playlist_query = (
-            "SELECT DISTINCT courses.cv_cid, courses.title "
+        if collection_condition is not None:
+            collection_conditions.append(collection_condition)
+            collection_params.extend(collection_semester_params)
+        collection_query = (
+            "SELECT DISTINCT collection_status.collection_type, courses.cv_cid, courses.title "
             "FROM courses JOIN collection_status "
             "ON collection_status.cv_cid = courses.cv_cid "
             "WHERE "
-            + " AND ".join(playlist_conditions)
-            + " ORDER BY courses.title, courses.cv_cid"
+            + " AND ".join(collection_conditions)
+            + " ORDER BY collection_status.collection_type, courses.title, courses.cv_cid"
         )
-        playlist_rows = connection.execute(playlist_query, playlist_params).fetchall()
-        seen_playlist_courses: set[int] = set()
-        for row in playlist_rows:
-            course_id = int(row[0])
-            if course_id in seen_playlist_courses:
+        collection_rows = connection.execute(collection_query, collection_params).fetchall()
+        seen_collections: set[tuple[str, int]] = set()
+        for row in collection_rows:
+            collection_type = str(row[0])
+            course_id = int(row[1])
+            key = (collection_type, course_id)
+            if key in seen_collections:
                 continue
-            seen_playlist_courses.add(course_id)
+            seen_collections.add(key)
+            ref_type = "media-gallery" if collection_type == "media_gallery" else collection_type
+            default_help = (
+                "course media gallery" if ref_type == "media-gallery" else "course playlist"
+            )
             candidates.append(
                 (
-                    "playlist",
-                    str(row[1] or "course playlist"),
-                    _resource_ref("playlist", course_id, None),
+                    ref_type,
+                    str(row[2] or default_help),
+                    _resource_ref(ref_type, course_id, None),
                 )
             )
         return [
@@ -453,9 +469,9 @@ class CompletionIndex:
         return candidates
 
 
-def _resource_ref(resource_type: str, cv_cid: int, item_id: int | None) -> str:
-    if resource_type == "playlist":
-        return f"mcv:playlist:{cv_cid}"
+def _resource_ref(resource_type: str, cv_cid: int, item_id: int | str | None) -> str:
+    if resource_type in {"playlist", "media-gallery"}:
+        return f"mcv:{resource_type}:{cv_cid}"
     return f"mcv:{resource_type}:{cv_cid}:{item_id}"
 
 

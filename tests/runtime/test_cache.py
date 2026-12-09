@@ -11,6 +11,7 @@ from mcv_api.core.refs import ResourceType
 from mcv_api.resources.assignments.models import Assignment
 from mcv_api.resources.courses.models import Course
 from mcv_api.resources.materials.models import Material, MaterialFolder
+from mcv_api.resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from mcv_api.resources.playlists.models import PlaylistCollection
 
 from mcv_cli.runtime.cache import CacheStore
@@ -374,3 +375,63 @@ def test_search_and_completion_namespaces_can_be_cleared_independently(
 
     assert cache.clear("all") is True
     assert not cache.path.exists()
+
+
+def test_cache_indexes_and_searches_media_gallery_without_leaking_urls(tmp_path: Path) -> None:
+    cache = CacheStore(profile_name="default", provider="chula", root=tmp_path)
+    cache.upsert_courses([Course(cv_cid=86428, course_no="2110575", title="Containers")])
+    cache.record_value(
+        MediaGalleryCollection(
+            cv_cid=86428,
+            title="Course Media",
+            channel_url="https://kaf.example/secret-channel",
+            entries=[
+                MediaEntry(
+                    cv_cid=86428,
+                    entry_id="1_ppeevgcy",
+                    title="Kubernetes Intro",
+                    description="Pods overview",
+                    thumbnail_url="https://cdn.example/secret-thumb.jpg",
+                    entry_url="https://kaf.example/secret-entry",
+                    cdn_url="https://cdn.example/ks-secret",
+                ),
+                MediaEntry(
+                    cv_cid=86428,
+                    entry_id="12345",
+                    title="Numeric Entry ID",
+                ),
+            ],
+        )
+    )
+
+    raw_database = cache.path.read_bytes()
+    assert b"secret-thumb" not in raw_database
+    assert b"secret-entry" not in raw_database
+    assert b"ks-secret" not in raw_database
+    assert b"secret-channel" not in raw_database
+
+    refs = [item["value"] for item in cache.candidates("refs", cv_cid=86428)]
+    assert refs == [
+        "mcv:media:86428:1_ppeevgcy",
+        "mcv:media:86428:12345",
+        "mcv:media-gallery:86428",
+    ]
+    assert cache.collection_available("media_gallery", 86428) is True
+    assert cache.status()["completion"]["counts"]["media_entries"] == 2
+    assert cache.status()["completion"]["counts"]["media_gallery_collections"] == 1
+
+    client = SearchClient(cache)
+    assert [str(item.ref) for item in client.search("1_ppeevgcy")] == ["mcv:media:86428:1_ppeevgcy"]
+    assert [str(item.ref) for item in client.search("mcv:media:86428:1_ppeevgcy")] == [
+        "mcv:media:86428:1_ppeevgcy"
+    ]
+    assert [str(item.ref) for item in client.search("kubernetes")] == [
+        "mcv:media:86428:1_ppeevgcy",
+        "mcv:media-gallery:86428",
+    ]
+
+    cache.record_collection_status(MediaGalleryCollection(cv_cid=86428, available=False))
+    assert cache.collection_available("media_gallery", 86428) is False
+    assert "mcv:media-gallery:86428" not in [
+        item["value"] for item in cache.candidates("refs", cv_cid=86428)
+    ]

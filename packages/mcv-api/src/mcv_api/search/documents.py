@@ -8,6 +8,7 @@ from ..core.types import JsonObject, JsonValue
 from ..resources.announcements.models import Announcement
 from ..resources.assignments.models import Assignment
 from ..resources.materials.models import Material
+from ..resources.media_gallery.models import MediaEntry, MediaGalleryCollection
 from ..resources.meetings.models import OnlineMeeting
 from ..resources.playlists.models import Playlist, PlaylistCollection, PlaylistFolder, PlaylistVideo
 from .models import SearchDocument
@@ -80,6 +81,20 @@ def searchable_document(
             resource.description,
             *(_playlist_text(item) for item in resource.playlists),
         )
+    elif isinstance(resource, MediaEntry):
+        title = _text(resource.title) or f"Media {resource.entry_id}"
+        content = _content(
+            resource.description,
+            resource.tags,
+            resource.categories,
+            resource.owner,
+            resource.creator_id,
+            resource.duration,
+            resource.media_type,
+        )
+    elif isinstance(resource, MediaGalleryCollection):
+        title = _text(resource.title) or "Course media gallery"
+        content = _content(*(_media_entry_text(item) for item in resource.entries))
     else:
         return None
 
@@ -163,6 +178,29 @@ def snapshot_for_resource(resource: AddressableResource) -> JsonObject | None:
             available=resource.available,
             playlists=[_playlist_snapshot(item) for item in resource.playlists],
         )
+    if isinstance(resource, MediaEntry):
+        return _snapshot(
+            resource,
+            entry_id=resource.entry_id,
+            cv_cid=ref.cv_cid,
+            title=resource.title,
+            description=resource.description,
+            tags=resource.tags,
+            categories=resource.categories,
+            owner=resource.owner,
+            creator_id=resource.creator_id,
+            duration=resource.duration,
+            media_type=resource.media_type,
+        )
+    if isinstance(resource, MediaGalleryCollection):
+        return _snapshot(
+            resource,
+            cv_cid=ref.cv_cid,
+            title=resource.title,
+            available=resource.available,
+            total_count=resource.total_count,
+            entries=[_media_entry_snapshot(item) for item in resource.entries],
+        )
     return None
 
 
@@ -239,11 +277,57 @@ def _playlist_node_snapshot(node: PlaylistFolder | PlaylistVideo) -> JsonObject:
     }
 
 
+def _media_entry_text(entry: MediaEntry) -> str:
+    return _content(
+        entry.title,
+        entry.description,
+        entry.tags,
+        entry.categories,
+        entry.owner,
+        entry.creator_id,
+        entry.duration,
+        entry.media_type,
+    )
+
+
+def _media_entry_snapshot(entry: MediaEntry) -> JsonObject:
+    return {
+        key: value
+        for key, value in {
+            "entry_id": _safe_snapshot_value(entry.entry_id),
+            "title": _safe_snapshot_value(entry.title),
+            "description": _safe_snapshot_value(entry.description),
+            "tags": _safe_snapshot_value(entry.tags),
+            "categories": _safe_snapshot_value(entry.categories),
+            "owner": _safe_snapshot_value(entry.owner),
+            "creator_id": _safe_snapshot_value(entry.creator_id),
+            "duration": _safe_snapshot_value(entry.duration),
+            "media_type": _safe_snapshot_value(entry.media_type),
+        }.items()
+        if value is not None
+    }
+
+
 def searchable_values(value: object) -> Iterable[AddressableResource]:
     """Yield supported addressable models from a client result."""
 
-    if isinstance(value, (Material, Assignment, Announcement, OnlineMeeting, PlaylistCollection)):
+    if isinstance(
+        value,
+        (
+            Material,
+            Assignment,
+            Announcement,
+            OnlineMeeting,
+            PlaylistCollection,
+            MediaEntry,
+        ),
+    ):
         yield value
+    elif isinstance(value, MediaGalleryCollection):
+        yield value
+        for entry in value.entries:
+            if entry.cv_cid is not None:
+                yield entry
     elif isinstance(value, list | tuple):
         for item in value:
             yield from searchable_values(item)
